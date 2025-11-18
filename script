@@ -1,0 +1,201 @@
+function main() {
+  var SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1IGHnJ1EXHLqBPR_ENLPFZ8jQ3DIGOsTbFpGSjFm0NYI/edit?gid=0#gid=0/copy';
+  
+  // ⚙️ CONFIGURACIÓN
+  var MIN_COST_EUROS = 5;        // Coste mínimo en euros
+  var MAX_PLACEMENTS_PER_ACCOUNT = 500;  // Límite de placements por cuenta
+  var DATE_RANGE = 'LAST_7_DAYS'; // Período de análisis
+  
+  var sheet = SpreadsheetApp.openByUrl(SPREADSHEET_URL).getSheets()[0];
+  
+  // Limpiar y preparar encabezados
+  sheet.clear();
+  sheet.appendRow([
+    "Account ID",
+    "Account Name",
+    "Campaign ID",
+    "Campaign",
+    "Ad group",
+    "Placement",
+    "Placement url",
+    "Type",
+    "Impr.",
+    "Clicks",
+    "CTR",
+    "Currency code",
+    "Avg. CPC",
+    "Cost",
+    "Conv. rate",
+    "Conversions",
+    "Cost / conv."
+  ]);
+  
+  Logger.log('🚀 Iniciando extracción optimizada desde MCC...');
+  Logger.log('📅 Período: ' + DATE_RANGE);
+  Logger.log('💰 Coste mínimo por placement: ' + MIN_COST_EUROS + '€');
+  Logger.log('🔢 Límite por cuenta: ' + MAX_PLACEMENTS_PER_ACCOUNT + ' placements');
+  Logger.log('');
+  
+  // Convertir euros a micros para el filtro
+  var minCostMicros = MIN_COST_EUROS * 1000000;
+  
+  // Obtener todas las cuentas del MCC con impresiones
+  var accountSelector = AdsManagerApp.accounts()
+    .withCondition("Impressions > 0")
+    .forDateRange(DATE_RANGE);
+  
+  var accountIterator = accountSelector.get();
+  
+  var totalAccounts = 0;
+  var totalPlacements = 0;
+  var totalCost = 0;
+  var totalImpressions = 0;
+  var totalClicks = 0;
+  var totalConversions = 0;
+  var startTime = new Date().getTime();
+  
+  // Iterar por cada cuenta
+  while (accountIterator.hasNext()) {
+    var account = accountIterator.next();
+    totalAccounts++;
+    
+    // Seleccionar la cuenta
+    AdsManagerApp.select(account);
+    
+    var accountId = account.getCustomerId();
+    var accountName = account.getName();
+    
+    Logger.log('📊 [' + totalAccounts + '] Procesando: ' + accountName + ' (' + accountId + ')');
+    
+    // Query optimizada para esta cuenta
+    var query = `
+      SELECT 
+        group_placement_view.placement,
+        group_placement_view.placement_type,
+        campaign.id,
+        campaign.name,
+        ad_group.name,
+        metrics.impressions,
+        metrics.clicks,
+        metrics.ctr,
+        metrics.average_cpc,
+        metrics.cost_micros,
+        metrics.conversions,
+        metrics.cost_per_conversion
+      FROM group_placement_view
+      WHERE metrics.cost_micros >= ${minCostMicros}
+        AND segments.date DURING ${DATE_RANGE}
+      ORDER BY metrics.cost_micros DESC
+      LIMIT ${MAX_PLACEMENTS_PER_ACCOUNT}
+    `;
+    
+    try {
+      var report = AdsApp.report(query);
+      var rows = report.rows();
+      
+      var accountPlacements = 0;
+      var accountCost = 0;
+      
+      while (rows.hasNext()) {
+        var row = rows.next();
+        
+        // Obtener valores
+        var placement = row['group_placement_view.placement'] || '';
+        var placementType = row['group_placement_view.placement_type'] || 'UNKNOWN';
+        var campaignId = row['campaign.id'] || '';
+        var campaignName = row['campaign.name'] || '';
+        var adGroupName = row['ad_group.name'] || '';
+        var impressions = parseInt(row['metrics.impressions']) || 0;
+        var clicks = parseInt(row['metrics.clicks']) || 0;
+        var ctr = parseFloat(row['metrics.ctr']) || 0;
+        var avgCpc = parseFloat(row['metrics.average_cpc']) || 0;
+        var costMicros = parseInt(row['metrics.cost_micros']) || 0;
+        var conversions = parseFloat(row['metrics.conversions']) || 0;
+        var costPerConversion = parseFloat(row['metrics.cost_per_conversion']) || 0;
+        
+        // Convertir valores
+        var cost = costMicros / 1000000;
+        var ctrPercent = (ctr * 100).toFixed(2) + '%';
+        
+        // Acumular totales
+        accountCost += cost;
+        totalCost += cost;
+        totalImpressions += impressions;
+        totalClicks += clicks;
+        totalConversions += conversions;
+        
+        // Formatear tipo de placement
+        var typeFormatted = placementType
+          .replace('YOUTUBE_VIDEO', 'YouTube video')
+          .replace('YOUTUBE_CHANNEL', 'YouTube channel')
+          .replace('MOBILE_APP_CATEGORY', 'Mobile app category')
+          .replace('MOBILE_APPLICATION', 'Mobile app')
+          .replace('WEBSITE', 'Website')
+          .replace('UNSPECIFIED', 'Unspecified')
+          .replace('UNKNOWN', 'Unknown');
+        
+        // Calcular conversion rate
+        var convRate = (conversions > 0 && clicks > 0) 
+          ? ((conversions/clicks)*100).toFixed(2) + '%' 
+          : '0.00%';
+        
+        // Agregar fila con información completa
+        sheet.appendRow([
+          accountId,              // Account ID
+          accountName,            // Account Name
+          campaignId,             // Campaign ID
+          campaignName,           // Campaign
+          adGroupName,            // Ad group
+          placement,              // Placement
+          placement,              // Placement url
+          typeFormatted,          // Type
+          impressions,            // Impr.
+          clicks,                 // Clicks
+          ctrPercent,             // CTR
+          'EUR',                  // Currency
+          avgCpc.toFixed(2),      // Avg. CPC
+          cost.toFixed(2),        // Cost
+          convRate,               // Conv. rate
+          conversions.toFixed(2), // Conversions
+          (costPerConversion > 0 ? costPerConversion.toFixed(2) : '0.00')  // Cost/conv
+        ]);
+        
+        accountPlacements++;
+        totalPlacements++;
+      }
+      
+      Logger.log('   ✅ ' + accountPlacements + ' placements | ' + accountCost.toFixed(2) + '€');
+      
+      if (accountPlacements === MAX_PLACEMENTS_PER_ACCOUNT) {
+        Logger.log('   ⚠️  Límite alcanzado - puede haber más datos');
+      }
+      
+    } catch (e) {
+      Logger.log('   ❌ Error: ' + e.message);
+    }
+  }
+  
+  var endTime = new Date().getTime();
+  var duration = ((endTime - startTime) / 1000).toFixed(2);
+  
+  // Resumen final
+  Logger.log('');
+  Logger.log('═══════════════════════════════════════');
+  Logger.log('🎉 ¡PROCESO COMPLETADO!');
+  Logger.log('═══════════════════════════════════════');
+  Logger.log('⏱️  Tiempo total: ' + duration + ' segundos');
+  Logger.log('🏢 Cuentas procesadas: ' + totalAccounts);
+  Logger.log('📊 Placements totales: ' + totalPlacements);
+  Logger.log('💰 Coste total: ' + totalCost.toFixed(2) + '€');
+  Logger.log('👁️  Impresiones: ' + totalImpressions.toLocaleString());
+  Logger.log('🖱️  Clicks: ' + totalClicks.toLocaleString());
+  Logger.log('🎯 Conversiones: ' + totalConversions.toFixed(2));
+  Logger.log('🔗 Ver hoja: ' + SPREADSHEET_URL);
+  Logger.log('═══════════════════════════════════════');
+  
+  if (totalPlacements === 0) {
+    Logger.log('⚠️  No se encontraron placements que cumplan los criterios:');
+    Logger.log('   - Coste mínimo: ' + MIN_COST_EUROS + '€ por placement');
+    Logger.log('   - Período: ' + DATE_RANGE);
+  }
+}
