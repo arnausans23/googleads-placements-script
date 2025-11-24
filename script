@@ -1,5 +1,5 @@
 function main() {
-  var SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1IGHnJ1EXHLqBPR_ENLPFZ8jQ3DIGOsTbFpGSjFm0NYI/edit?gid=0#gid=0/copy';
+  var SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1o1M3PP2OGAWKcfPmptDiHx6jzAowtOKyLYu0wEJu1ck/edit#gid=0';
   
   // ⚙️ CONFIGURACIÓN
   var MIN_COST_EUROS = 5;        // Coste mínimo en euros
@@ -13,17 +13,9 @@ function main() {
   sheet.appendRow([
     "Account ID",
     "Account Name",
-    "Campaign ID",
     "Campaign",
     "Ad group",
     "Placement",
-    "Placement url",
-    "Type",
-    "Impr.",
-    "Clicks",
-    "CTR",
-    "Currency code",
-    "Avg. CPC",
     "Cost",
     "Conv. rate",
     "Conversions",
@@ -139,21 +131,13 @@ function main() {
           ? ((conversions/clicks)*100).toFixed(2) + '%' 
           : '0.00%';
         
-        // Agregar fila con información completa
+        // Agregar fila con información simplificada
         sheet.appendRow([
           accountId,              // Account ID
           accountName,            // Account Name
-          campaignId,             // Campaign ID
           campaignName,           // Campaign
           adGroupName,            // Ad group
           placement,              // Placement
-          placement,              // Placement url
-          typeFormatted,          // Type
-          impressions,            // Impr.
-          clicks,                 // Clicks
-          ctrPercent,             // CTR
-          'EUR',                  // Currency
-          avgCpc.toFixed(2),      // Avg. CPC
           cost.toFixed(2),        // Cost
           convRate,               // Conv. rate
           conversions.toFixed(2), // Conversions
@@ -193,9 +177,43 @@ function main() {
   Logger.log('🔗 Ver hoja: ' + SPREADSHEET_URL);
   Logger.log('═══════════════════════════════════════');
   
+  // 📧 Enviar email con el reporte
+  sendEmailNotification(totalAccounts, totalPlacements, totalCost, totalConversions, duration, SPREADSHEET_URL);
+  
   if (totalPlacements === 0) {
     Logger.log('⚠️  No se encontraron placements que cumplan los criterios:');
     Logger.log('   - Coste mínimo: ' + MIN_COST_EUROS + '€ por placement');
     Logger.log('   - Período: ' + DATE_RANGE);
+  }
+}
+
+// Función para enviar email con el reporte
+function sendEmailNotification(accounts, placements, cost, conversions, duration, sheetUrl) {
+  var recipient = 'arnau.sans@adnovation.com';
+  var subject = '📊 Reporte de Placements MCC - ' + new Date().toLocaleDateString('es-ES');
+  
+  var body = 
+    '¡Hola!\n\n' +
+    'Se ha completado el análisis de placements de tu MCC.\n\n' +
+    '═══════════════════════════════════════\n' +
+    '📈 RESUMEN DEL REPORTE\n' +
+    '═══════════════════════════════════════\n' +
+    '⏱️  Tiempo de ejecución: ' + duration + ' segundos\n' +
+    '🏢 Cuentas procesadas: ' + accounts + '\n' +
+    '📊 Placements totales: ' + placements + '\n' +
+    '💰 Coste total: ' + cost.toFixed(2) + '€\n' +
+    '🎯 Conversiones totales: ' + conversions.toFixed(2) + '\n\n' +
+    '═══════════════════════════════════════\n\n' +
+    '🔗 Accede al reporte completo aquí:\n' +
+    sheetUrl + '\n\n' +
+    '---\n' +
+    'Este email se ha generado automáticamente por Google Ads Scripts.\n' +
+    'Fecha: ' + new Date().toLocaleString('es-ES');
+  
+  try {
+    MailApp.sendEmail(recipient, subject, body);
+    Logger.log('📧 Email enviado correctamente a: ' + recipient);
+  } catch (e) {
+    Logger.log('❌ Error al enviar email: ' + e.message);
   }
 }
