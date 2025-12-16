@@ -1,14 +1,31 @@
 function main() {
-  var SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1o1M3PP2OGAWKcfPmptDiHx6jzAowtOKyLYu0wEJu1ck/edit#gid=0';
+  // ⚙️ Google Ads Display Placements - Automatic Report - Arnau Sans
+  var SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1Tx7w_navf5dnlRBFULnHmzWOsrL7RNMWMeFcIu36PDE/copy';
+  var MCC_NAME = ''; # Introduce your MCC name
+  var MCC_ID = 'XXX-XXX-XXXX'; # Introduce your MCC ID
+  var SHEET_NAME = '';  # Introduce the MCC name that will appear in the sheet tab
   
-  // ⚙️ CONFIGURACIÓN
-  var MIN_COST_EUROS = 5;        // Coste mínimo en euros
-  var MAX_PLACEMENTS_PER_ACCOUNT = 500;  // Límite de placements por cuenta
-  var DATE_RANGE = 'LAST_7_DAYS'; // Período de análisis
+  var MIN_COST_EUROS = 5; # Excludes those placements with less than 5 euros spend in the last week.
+  var MAX_PLACEMENTS_PER_ACCOUNT = 500; # In order to reduce workload and optimise speed, this script will only show 500 placements.
+  var DATE_RANGE = 'LAST_7_DAYS'; # Script's range is last 7 days.
+  var EMAIL_RECIPIENTS = ''; # Add whatever email you want to send this report to. It will do it automatically.
+
+
+# YOU DON'T HAVE TO CODE ANYTHING UNDER THIS LINE
+___________________________________________________________________________________
   
-  var sheet = SpreadsheetApp.openByUrl(SPREADSHEET_URL).getSheets()[0];
+  var spreadsheet = SpreadsheetApp.openByUrl(SPREADSHEET_URL);
   
-  // Limpiar y preparar encabezados
+  // Obtain and create the specific tab for this MCC
+  var sheet = spreadsheet.getSheetByName(SHEET_NAME);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(SHEET_NAME);
+    Logger.log('✨ Pestaña "' + SHEET_NAME + '" creada');
+  } else {
+    Logger.log('📄 Using existing tab "' + SHEET_NAME + '"');
+  }
+  
+  // Clean and prepare headers
   sheet.clear();
   sheet.appendRow([
     "Account ID",
@@ -16,22 +33,27 @@ function main() {
     "Campaign",
     "Ad group",
     "Placement",
+    "Placement Name",
     "Cost",
     "Conv. rate",
     "Conversions",
     "Cost / conv."
   ]);
   
-  Logger.log('🚀 Iniciando extracción optimizada desde MCC...');
+  // Format headers
+  var headerRange = sheet.getRange(1, 1, 1, 10);
+  headerRange.setFontWeight('bold');
+  headerRange.setBackground('#4285f4');
+  headerRange.setFontColor('#ffffff');
+  
+  Logger.log('🚀 Iniciando extracción para ' + MCC_NAME);
   Logger.log('📅 Período: ' + DATE_RANGE);
-  Logger.log('💰 Coste mínimo por placement: ' + MIN_COST_EUROS + '€');
-  Logger.log('🔢 Límite por cuenta: ' + MAX_PLACEMENTS_PER_ACCOUNT + ' placements');
+  Logger.log('💰 Coste mínimo: ' + MIN_COST_EUROS + '€');
+  Logger.log('🔢 Límite por cuenta: ' + MAX_PLACEMENTS_PER_ACCOUNT);
   Logger.log('');
   
-  // Convertir euros a micros para el filtro
   var minCostMicros = MIN_COST_EUROS * 1000000;
   
-  // Obtener todas las cuentas del MCC con impresiones
   var accountSelector = AdsManagerApp.accounts()
     .withCondition("Impressions > 0")
     .forDateRange(DATE_RANGE);
@@ -46,31 +68,25 @@ function main() {
   var totalConversions = 0;
   var startTime = new Date().getTime();
   
-  // Iterar por cada cuenta
   while (accountIterator.hasNext()) {
     var account = accountIterator.next();
     totalAccounts++;
     
-    // Seleccionar la cuenta
     AdsManagerApp.select(account);
     
     var accountId = account.getCustomerId();
     var accountName = account.getName();
     
-    Logger.log('📊 [' + totalAccounts + '] Procesando: ' + accountName + ' (' + accountId + ')');
+    Logger.log('📊 [' + totalAccounts + '] ' + accountName + ' (' + accountId + ')');
     
-    // Query optimizada para esta cuenta
     var query = `
       SELECT 
         group_placement_view.placement,
-        group_placement_view.placement_type,
-        campaign.id,
+        group_placement_view.display_name,
         campaign.name,
         ad_group.name,
         metrics.impressions,
         metrics.clicks,
-        metrics.ctr,
-        metrics.average_cpc,
         metrics.cost_micros,
         metrics.conversions,
         metrics.cost_per_conversion
@@ -91,57 +107,40 @@ function main() {
       while (rows.hasNext()) {
         var row = rows.next();
         
-        // Obtener valores
         var placement = row['group_placement_view.placement'] || '';
-        var placementType = row['group_placement_view.placement_type'] || 'UNKNOWN';
-        var campaignId = row['campaign.id'] || '';
+        var displayName = row['group_placement_view.display_name'] || placement;
         var campaignName = row['campaign.name'] || '';
         var adGroupName = row['ad_group.name'] || '';
         var impressions = parseInt(row['metrics.impressions']) || 0;
         var clicks = parseInt(row['metrics.clicks']) || 0;
-        var ctr = parseFloat(row['metrics.ctr']) || 0;
-        var avgCpc = parseFloat(row['metrics.average_cpc']) || 0;
         var costMicros = parseInt(row['metrics.cost_micros']) || 0;
         var conversions = parseFloat(row['metrics.conversions']) || 0;
-        var costPerConversion = parseFloat(row['metrics.cost_per_conversion']) || 0;
+        var costPerConversionMicros = parseFloat(row['metrics.cost_per_conversion']) || 0;
         
-        // Convertir valores
         var cost = costMicros / 1000000;
-        var ctrPercent = (ctr * 100).toFixed(2) + '%';
+        var costPerConversion = costPerConversionMicros / 1000000;
         
-        // Acumular totales
         accountCost += cost;
         totalCost += cost;
         totalImpressions += impressions;
         totalClicks += clicks;
         totalConversions += conversions;
         
-        // Formatear tipo de placement
-        var typeFormatted = placementType
-          .replace('YOUTUBE_VIDEO', 'YouTube video')
-          .replace('YOUTUBE_CHANNEL', 'YouTube channel')
-          .replace('MOBILE_APP_CATEGORY', 'Mobile app category')
-          .replace('MOBILE_APPLICATION', 'Mobile app')
-          .replace('WEBSITE', 'Website')
-          .replace('UNSPECIFIED', 'Unspecified')
-          .replace('UNKNOWN', 'Unknown');
-        
-        // Calcular conversion rate
         var convRate = (conversions > 0 && clicks > 0) 
           ? ((conversions/clicks)*100).toFixed(2) + '%' 
           : '0.00%';
         
-        // Agregar fila con información simplificada
         sheet.appendRow([
-          accountId,              // Account ID
-          accountName,            // Account Name
-          campaignName,           // Campaign
-          adGroupName,            // Ad group
-          placement,              // Placement
-          cost.toFixed(2),        // Cost
-          convRate,               // Conv. rate
-          conversions.toFixed(2), // Conversions
-          (costPerConversion > 0 ? costPerConversion.toFixed(2) : '0.00')  // Cost/conv
+          accountId,
+          accountName,
+          campaignName,
+          adGroupName,
+          placement,
+          displayName,
+          cost.toFixed(2),
+          convRate,
+          conversions.toFixed(2),
+          (costPerConversion > 0 ? costPerConversion.toFixed(2) : '0.00')
         ]);
         
         accountPlacements++;
@@ -151,7 +150,7 @@ function main() {
       Logger.log('   ✅ ' + accountPlacements + ' placements | ' + accountCost.toFixed(2) + '€');
       
       if (accountPlacements === MAX_PLACEMENTS_PER_ACCOUNT) {
-        Logger.log('   ⚠️  Límite alcanzado - puede haber más datos');
+        Logger.log('   ⚠️  Limit Reached');
       }
       
     } catch (e) {
@@ -159,61 +158,47 @@ function main() {
     }
   }
   
+  // Autoajustar columnas
+  sheet.autoResizeColumns(1, 10);
+  
   var endTime = new Date().getTime();
   var duration = ((endTime - startTime) / 1000).toFixed(2);
   
-  // Resumen final
   Logger.log('');
   Logger.log('═══════════════════════════════════════');
-  Logger.log('🎉 ¡PROCESO COMPLETADO!');
+  Logger.log('🎉 ¡COMPLETED! - ' + MCC_NAME);
   Logger.log('═══════════════════════════════════════');
-  Logger.log('⏱️  Tiempo total: ' + duration + ' segundos');
-  Logger.log('🏢 Cuentas procesadas: ' + totalAccounts);
-  Logger.log('📊 Placements totales: ' + totalPlacements);
-  Logger.log('💰 Coste total: ' + totalCost.toFixed(2) + '€');
-  Logger.log('👁️  Impresiones: ' + totalImpressions.toLocaleString());
-  Logger.log('🖱️  Clicks: ' + totalClicks.toLocaleString());
-  Logger.log('🎯 Conversiones: ' + totalConversions.toFixed(2));
-  Logger.log('🔗 Ver hoja: ' + SPREADSHEET_URL);
+  Logger.log('⏱️  Time: ' + duration + 's');
+  Logger.log('🏢 Accounts: ' + totalAccounts);
+  Logger.log('📊 Placements: ' + totalPlacements);
+  Logger.log('💰 Total Spend: ' + totalCost.toFixed(2) + '€');
+  Logger.log('🎯 Conversions: ' + totalConversions.toFixed(2));
+  Logger.log('🔗 ' + SPREADSHEET_URL);
   Logger.log('═══════════════════════════════════════');
   
-  // 📧 Enviar email con el reporte
-  sendEmailNotification(totalAccounts, totalPlacements, totalCost, totalConversions, duration, SPREADSHEET_URL);
-  
-  if (totalPlacements === 0) {
-    Logger.log('⚠️  No se encontraron placements que cumplan los criterios:');
-    Logger.log('   - Coste mínimo: ' + MIN_COST_EUROS + '€ por placement');
-    Logger.log('   - Período: ' + DATE_RANGE);
-  }
+  sendEmailNotification(MCC_NAME, MCC_ID, totalAccounts, totalPlacements, totalCost, totalConversions, duration, SPREADSHEET_URL, SHEET_NAME, EMAIL_RECIPIENTS);
 }
 
-// Función para enviar email con el reporte
-function sendEmailNotification(accounts, placements, cost, conversions, duration, sheetUrl) {
-  var recipient = 'arnau.sans@adnovation.com';
-  var subject = '📊 Reporte de Placements MCC - ' + new Date().toLocaleDateString('es-ES');
+function sendEmailNotification(mccName, mccId, accounts, placements, cost, conversions, duration, sheetUrl, sheetName, recipients) {
+  var subject = '📊 Placements Report - All MCCs - ' + new Date().toLocaleDateString('es-ES');
   
   var body = 
-    '¡Hola!\n\n' +
-    'Se ha completado el análisis de placements de tu MCC.\n\n' +
+    '¡Hi!\n\n' +
+    'Placements analysis has been completed.\n\n' +
     '═══════════════════════════════════════\n' +
-    '📈 RESUMEN DEL REPORTE\n' +
+    '📈 REPORT\n' +
     '═══════════════════════════════════════\n' +
-    '⏱️  Tiempo de ejecución: ' + duration + ' segundos\n' +
-    '🏢 Cuentas procesadas: ' + accounts + '\n' +
-    '📊 Placements totales: ' + placements + '\n' +
-    '💰 Coste total: ' + cost.toFixed(2) + '€\n' +
-    '🎯 Conversiones totales: ' + conversions.toFixed(2) + '\n\n' +
+    '📅 Analysed Timeframe: Last 7 days\n' +
+    '💰 Filter: Placements with spend ≥ 5€\n' +
+    '🔢 Limit: 500 placements per account\n\n' +
     '═══════════════════════════════════════\n\n' +
-    '🔗 Accede al reporte completo aquí:\n' +
-    sheetUrl + '\n\n' +
-    '---\n' +
-    'Este email se ha generado automáticamente por Google Ads Scripts.\n' +
-    'Fecha: ' + new Date().toLocaleString('es-ES');
+    '🔗 ACCESS THE WHOLE REPORT:\n' +
+    sheetUrl;
   
   try {
-    MailApp.sendEmail(recipient, subject, body);
-    Logger.log('📧 Email enviado correctamente a: ' + recipient);
+    MailApp.sendEmail(recipients, subject, body);
+    Logger.log('📧 Email sent to: ' + recipients);
   } catch (e) {
-    Logger.log('❌ Error al enviar email: ' + e.message);
+    Logger.log('❌ Error: ' + e.message);
   }
 }
